@@ -1,0 +1,112 @@
+# ARTEX behind the gate. H5 (egress by topology) and H6 (per-run data).
+#
+#   inner  internal:true  -> artex, postgres, gate, proxy(inner leg). No route out,
+#                            Docker's embedded DNS does not forward from here.
+#   egress ordinary bridge -> proxy only. The one bridge to the outside.
+#
+# Run one compose PROJECT per run, so the data and key volumes are per run and
+# never shared with another run's transcripts:
+#   docker compose -p artex-gate-<run-id> --env-file .env -f gate/compose.yml up -d --build
+#   docker compose -p artex-gate-<run-id> down -v          # the run's data goes with it
+#
+# Not used, on purpose: the runner (artex-runner), the Docker socket, the worker
+# and egress-proxy images. ARTEX_SANDBOX=off and the shell/file/web tools are
+# removed in the engine (agent/toolpolicy.go), so nothing needs a sandbox
+# backend. Do not add the socket: whoever owns the engine would own the host.
+name: artex-gate
+
+networks:
+  inner:
+    internal: true
+  egress: {}
+  # The gate's own path to the Kali executor (mTLS). The engine is NOT on it.
+  # Replace with the route your deployment uses; keep ARTEX off it.
+  gate_exec: {}
+
+volumes:
+  pgdata: {}
+  artexdata: {}   # transcripts, task files: this run only
+  artexkeys: {}   # engine JWT/secret keys: this run only, engine container only
+  gatelog: {}     # the gate's action log: gate container only
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    environment:
+      POSTGRES_USER: artex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: artex
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artex -d artex"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [inner]
+
+  gate:
+    image: ${GATE_IMAGE:?set GATE_IMAGE in .env}
+    command: ["kali-gate", "serve", "--policy", "/policy/policy.yaml", "--host", "0.0.0.0", "--port", "8765"]
+    volumes:
+      - ${GATE_POLICY_DIR:?set GATE_POLICY_DIR in .env}:/policy:ro
+      - gatelog:/var/lib/kali-gate/log
+    networks: [inner, gate_exec]
+
+  proxy:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    volumes:
+      - ./proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./proxy/allowed_hosts.txt:/etc/squid/allowed_hosts.txt:ro
+      - ./proxy/allowed_ports.txt:/etc/squid/allowed_ports.txt:ro
+    networks: [inner, egress]
+
+  artex:
+    build:
+      context: ..
+      dockerfile: gate/Dockerfile
+      args:
+        ARTEX_VERSION: ${ARTEX_VERSION:-gate}
+        ARTEX_REVISION: ${ARTEX_REVISION:-}
+    image: artex-gate:local
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      proxy: {condition: service_started}
+      gate: {condition: service_started}
+    environment:
+      ARTEX_PG_HOST: postgres
+      ARTEX_PG_USER: artex
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      ARTEX_PG_DBNAME: artex
+      ARTEX_PG_SSLMODE: disable
+      ARTEX_JWT_KEY_DIR: /app/keys
+      ARTEX_SECRET_KEY: ${ARTEX_SECRET_KEY:?set ARTEX_SECRET_KEY in .env}
+      # No sandbox backend: no runner, no Docker socket.
+      ARTEX_SANDBOX: "off"
+      # Deny-by-default tool policy is the fork's default; stated here so it is
+      # visible. Do not set ARTEX_DISABLED_TOOLS unless widening on purpose.
+      AGENT_CORE_DISABLE_BACKGROUND_TASKS: "1"
+      AGENT_CORE_DISABLE_INTERACTIVE_SHELL: "1"
+      # Engine-initiated outbound paths.
+      ARTEX_DNS_RESOLVERS: "off"
+      ARTEX_UPDATE_CHECK: "0"
+      ARTEX_ARCHIVE_STORAGE: local
+      ARTEX_MCP_ALLOW_LOCAL: "0"
+      ARTEX_NOTIFY_ALLOW_LOCAL: "0"
+      # LLM: this provider client ignores HTTP(S)_PROXY, so it is told its proxy.
+      ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-anthropic}
+      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
+      ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
+      ARTEX_LLM_PROXY: http://proxy:3128
+      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Components that do honour the variables (web search, update check, S3).
+      HTTP_PROXY: http://proxy:3128
+      HTTPS_PROXY: http://proxy:3128
+      NO_PROXY: gate,postgres,localhost,127.0.0.1
+    volumes:
+      - artexdata:/app/data
+      - artexkeys:/app/keys
+    networks: [inner]

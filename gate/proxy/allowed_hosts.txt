@@ -1,0 +1,2 @@
+# one host name per line (a leading dot also matches sub-domains)
+api.anthropic.com

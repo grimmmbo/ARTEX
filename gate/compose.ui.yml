@@ -1,0 +1,13 @@
+# Optional: reach the engine's web UI from the host at 127.0.0.1:8787.
+# An internal network cannot publish ports, so this adds one forwarder that
+# relays a single TCP port to artex:8787. It is inbound only and gives the
+# engine no route out. Leave it out for unattended runs.
+#   docker compose -f gate/compose.yml -f gate/compose.ui.yml up -d
+networks:
+  ui: {}
+services:
+  ui:
+    image: alpine/socat@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed
+    command: ["TCP-LISTEN:8787,fork,reuseaddr", "TCP:artex:8787"]
+    ports: ["127.0.0.1:8787:8787"]
+    networks: [inner, ui]
