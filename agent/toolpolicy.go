@@ -27,10 +27,16 @@ import (
 // either way.
 
 // defaultDisabledTools is the deny list used when ARTEX_DISABLED_TOOLS is unset.
+//
+// Beyond the shell/file/web tools it removes two classes that need a channel the
+// gate does not give the agent: ghidra_* (calls an analysis service by URL) and
+// ingest_bbot / ingest_scan_output (read files a removed shell used to write).
 const defaultDisabledTools = "Bash,WebFetch,Read,Write,Edit,MultiEdit,LS,Glob,Grep," +
 	"sleep,Sleep," +
 	"shell_open,shell_send,shell_read,shell_list,shell_close," +
-	"TaskOutput,TaskStop,TaskList,Monitor"
+	"TaskOutput,TaskStop,TaskList,Monitor," +
+	"ghidra_status,ghidra_analyze,ghidra_job,ghidra_functions,ghidra_decompile,ghidra_strings,ghidra_attack_surface," +
+	"ingest_bbot,ingest_scan_output"
 
 func disabledToolsSpec() string {
 	if v, set := os.LookupEnv("ARTEX_DISABLED_TOOLS"); set {

@@ -21,7 +21,10 @@ func TestToolDisabledDenyByDefault(t *testing.T) {
 	_ = unsetEnv(t, "ARTEX_DISABLED_TOOLS")
 	for _, n := range []string{"Bash", "WebFetch", "Read", "Write", "Edit",
 		"MultiEdit", "LS", "Glob", "Grep", "sleep", "Sleep", "shell_open",
-		"shell_close", "TaskOutput", "Monitor"} {
+		"shell_close", "TaskOutput", "Monitor", "ghidra_status",
+		"ghidra_analyze", "ghidra_job", "ghidra_functions", "ghidra_decompile",
+		"ghidra_strings", "ghidra_attack_surface", "ingest_bbot",
+		"ingest_scan_output"} {
 		if !toolDisabled("worker", n) {
 			t.Errorf("%s must be denied by default", n)
 		}
