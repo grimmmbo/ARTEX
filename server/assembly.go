@@ -116,7 +116,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					}
 					usedSharedBrowser = usedSharedBrowser || shared
 				}
-				cl, err := connectMCP(ctx, dial, priv)
+				cl, err := connectMCP(ctx, withGateHeaders(ctx, agentKey, dial), priv)
 				if err != nil {
 					logMCPFailure(m.Name, "connect", err)
 					_ = pg.UpdateMCPHealth(m.ID, false, "connect: "+err.Error())
