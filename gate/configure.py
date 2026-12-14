@@ -18,8 +18,10 @@ What `apply` does:
   5. Unbinds the `auto` agent's creation tools (custom tools, MCP, skills,
      spawn_task) so the chat agent cannot add an action channel.
 `verify` re-reads all of it and exits 1 on any drift. `task` creates a task with
-target_gate:true (the engine opts tasks out of the gate by default when they
-carry no scope).
+target_gate:false by default, for unattended runs: with target_gate on, the
+engine holds every call that names a target until an operator approves it.
+Pass --target-gate to turn it on. Network egress does not depend on it (see
+compose.yml); the conformance check proves that.
 
 Admin credentials: ARTEX_ADMIN_PASSWORD in the environment. On a fresh engine
 pass --setup-token (printed in the engine log) once, to set that password.
@@ -36,6 +38,13 @@ import sys
 import urllib.error
 import urllib.request
 
+# Engine tools with no channel through the gate (the engine default list
+# removes them too; this keeps GET /api/tools honest and `verify` loud).
+DISABLED_TOOLS = [
+    "ghidra_status", "ghidra_analyze", "ghidra_job", "ghidra_functions",
+    "ghidra_decompile", "ghidra_strings", "ghidra_attack_surface",
+    "ingest_bbot", "ingest_scan_output",
+]
 ROLES = ["planner", "worker", "retester", "reporter", "pentest", "mainagent"]
 # Agents that never receive MCP tools (verified live): nothing to bind for them.
 NO_MCP_AGENTS = ["auto", "goals"]
@@ -161,6 +170,16 @@ def apply(api: Api, tokens: dict[str, str], gate_url: str, style: str) -> None:
             "enabled": bool(t["enabled"]) and bool(agents),
         })
         print(f"tool  {key}: unbound from auto")
+    for key in DISABLED_TOOLS:
+        t = tools.get(key)
+        if t is None:
+            print(f"tool  {key}: not present in this version")
+            continue
+        api.ok("PUT", f"/api/tools/{key}", {
+            "description": t["description"], "schema": t["schema"],
+            "agents": [], "enabled": False,
+        })
+        print(f"tool  {key}: disabled")
 
 
 def verify(api: Api, tokens: dict[str, str], gate_url: str, style: str) -> list[str]:
@@ -188,6 +207,10 @@ def verify(api: Api, tokens: dict[str, str], gate_url: str, style: str) -> list[
         t = tools.get(key)
         if t and t["enabled"] and "auto" in (t.get("agents") or []):
             bad.append(f"tool {key} is still bound to auto")
+    for key in DISABLED_TOOLS:
+        t = tools.get(key)
+        if t and (t["enabled"] or t.get("agents")):
+            bad.append(f"tool {key} is still enabled or bound")
     return bad
 
 
@@ -204,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("task")
     t.add_argument("--name", required=True)
     t.add_argument("--goal", required=True)
+    t.add_argument("--target-gate", action="store_true",
+                   help="hold calls that name a target for operator approval")
     t.add_argument("--extra", default="{}", help="more fields of POST /api/tasks, as JSON")
     for p in sub.choices.values():
         p.add_argument("--url", default=os.environ.get("ARTEX_URL", "http://artex:8787"))
@@ -212,8 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     api = Api(a.url)
     api.login(a.setup_token)
     if a.cmd == "task":
-        body = {"name": a.name, "goal": a.goal, "target_gate": True, "seed_first_intent": True, **json.loads(a.extra)}
-        body["target_gate"] = True
+        body = {"name": a.name, "goal": a.goal, "target_gate": a.target_gate,
+                "seed_first_intent": True, **json.loads(a.extra)}
+        body["target_gate"] = a.target_gate or bool(body["target_gate"])
         print(json.dumps(api.ok("POST", "/api/tasks", body)))
         return 0
     tokens = load_tokens(a.tokens, a.policy)
